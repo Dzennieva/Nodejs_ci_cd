@@ -1,0 +1,46 @@
+version: '3.8'
+
+services:
+  app:
+    build:
+      context: ./app
+      target: builder    
+    container_name: demo-app
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: appdb
+      DB_USER: postgres
+      DB_PASSWORD: password
+      DB_SSL: "false"
+    depends_on:
+      db:
+        condition: service_healthy  # Wait for Postgres to be ready before starting
+    volumes:
+      - ./app:/app                  # Live reload — changes reflect without rebuilding
+      - /app/node_modules           # Keep container's node_modules, don't overwrite with host
+    command: node index.js
+
+  db:
+    image: postgres:15-alpine
+    container_name: demo-db
+    ports:
+      - "5432:5432"                 # Expose locally so you can connect with psql or DBeaver
+    environment:
+      POSTGRES_DB: appdb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data   # Persist data between restarts
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d appdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

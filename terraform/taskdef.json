@@ -1,0 +1,36 @@
+{
+	"family": "__TASK_FAMILY__",
+	"networkMode": "awsvpc",
+	"requiresCompatibilities": ["FARGATE"],
+	"cpu": "256",
+	"memory": "512",
+	"executionRoleArn": "__EXEC_ROLE_ARN__",
+	"taskRoleArn": "__TASK_ROLE_ARN__",
+	"containerDefinitions": [
+		{
+			"name": "app",
+			"image": "__IMAGE__",
+			"essential": true,
+			"portMappings": [
+				{ "containerPort": 3000, "hostPort": 3000, "protocol": "tcp" }
+			],
+			"environment": [
+				{ "name": "DB_HOST", "value": "__DB_HOST__" },
+				{ "name": "DB_PORT", "value": "__DB_PORT__" },
+				{ "name": "DB_NAME", "value": "__DB_NAME__" },
+				{ "name": "DB_USER", "value": "__DB_USER__" }
+			],
+			"secrets": [
+				{ "name": "DB_PASSWORD", "valueFrom": "__DB_SECRET_ARN__:password::" }
+			],
+			"logConfiguration": {
+				"logDriver": "awslogs",
+				"options": {
+					"awslogs-group": "/ecs/__PROJECT__",
+					"awslogs-region": "us-east-1",
+					"awslogs-stream-prefix": "ecs"
+				}
+			}
+		}
+	]
+}
