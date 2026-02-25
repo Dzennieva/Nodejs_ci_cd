@@ -11,16 +11,13 @@ terraform {
   }
 }
 
-# Configure the AWS Provider
 provider "aws" {
   region = var.aws_region
 }
 
-
 data "aws_availability_zones" "available" {
   state = "available"
 }
-
 
 resource "random_password" "db_password" {
   length  = 20
@@ -28,12 +25,12 @@ resource "random_password" "db_password" {
 }
 
 resource "aws_vpc" "main" {
-  cidr_block       = "10.0.0.0/16"
+  cidr_block           = "10.0.0.0/16"
   enable_dns_support   = true
   enable_dns_hostnames = true
 
   tags = {
-    Name = { Name = "${var.app_name}-vpc" }
+    Name = "${var.app_name}-vpc"
   }
 }
 
@@ -63,10 +60,12 @@ resource "aws_subnet" "private" {
 
 resource "aws_route_table" "public" {
   vpc_id = aws_vpc.main.id
+
   route {
     cidr_block = "0.0.0.0/0"
     gateway_id = aws_internet_gateway.main.id
   }
+
   tags = { Name = "${var.app_name}-public-rt" }
 }
 
@@ -76,7 +75,7 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
-# NAT for private subnets 
+# NAT for private subnets
 resource "aws_eip" "nat" {
   domain = "vpc"
   tags   = { Name = "${var.app_name}-nat-eip" }
@@ -84,13 +83,14 @@ resource "aws_eip" "nat" {
 
 resource "aws_nat_gateway" "nat" {
   allocation_id = aws_eip.nat.id
-  subnet_id     = aws_subnet.public_a.id
+  subnet_id     = aws_subnet.public[0].id
   tags          = { Name = "${var.app_name}-nat" }
-  depends_on    = [aws_internet_gateway.igw]
+  depends_on    = [aws_internet_gateway.main]
 }
+
 resource "aws_route_table" "private" {
   vpc_id = aws_vpc.main.id
-  tags = { Name = "${var.app_name}-private-rt" }
+  tags   = { Name = "${var.app_name}-private-rt" }
 }
 
 resource "aws_route" "private_nat" {
@@ -125,19 +125,19 @@ resource "aws_security_group" "alb_sg" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-    tags = { Name = "${var.app_name}-alb-sg" }
+  tags = { Name = "${var.app_name}-alb-sg" }
 }
 
 resource "aws_security_group" "ecs_tasks" {
   name        = "${var.app_name}-ecs-sg"
-  description = "Allow inbound traffic to app port"
+  description = "Allow inbound traffic to app port from ALB only"
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    from_port   = var.app_port
-    to_port     = var.app_port
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    from_port       = var.app_port
+    to_port         = var.app_port
+    protocol        = "tcp"
+    security_groups = [aws_security_group.alb_sg.id]
   }
 
   egress {
@@ -176,7 +176,7 @@ resource "aws_security_group" "rds" {
 resource "aws_lb" "alb" {
   name               = "${var.app_name}-alb"
   load_balancer_type = "application"
-  subnets            = [aws_subnet.public_a.id, aws_subnet.public_b.id]
+  subnets            = aws_subnet.public[*].id
   security_groups    = [aws_security_group.alb_sg.id]
 }
 
@@ -211,6 +211,7 @@ resource "aws_lb_listener" "http" {
 # ECR
 resource "aws_ecr_repository" "repo" {
   name = "${var.app_name}-repo"
+
   image_scanning_configuration {
     scan_on_push = true
   }
@@ -249,12 +250,11 @@ resource "aws_db_instance" "postgres" {
   password               = random_password.db_password.result
   db_subnet_group_name   = aws_db_subnet_group.main.name
   vpc_security_group_ids = [aws_security_group.rds.id]
-  skip_final_snapshot    = true   # Set to false in real production
+  skip_final_snapshot    = true
   publicly_accessible    = false
 
   tags = { Name = "${var.app_name}-postgres" }
 }
-
 
 # ECS cluster
 resource "aws_ecs_cluster" "cluster" {
@@ -279,8 +279,8 @@ resource "aws_iam_role" "ecs_task_execution" {
 }
 
 resource "aws_iam_role_policy_attachment" "ecs_task_exec_attach" {
-  role       = aws_iam_role.ecs_task_execution.name
-  policy_arn  = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+  role      = aws_iam_role.ecs_task_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
 # Allow ECS task execution role to read the secret
@@ -301,11 +301,11 @@ resource "aws_iam_policy" "task_secret_access" {
 }
 
 resource "aws_iam_role_policy_attachment" "task_secret_access_attach" {
-  role      = aws_iam_role.ecs_task_execution.name
-  policy_arn = aws_iam_policy.task_secret_access.arn
+  role       = aws_iam_role.ecs_task_execution.name
+  policy_arn  = aws_iam_policy.task_secret_access.arn
 }
 
-# ECS task role (app runtime), keep minimal for demo
+# ECS task role (app runtime)
 resource "aws_iam_role" "ecs_task_role" {
   name               = "${var.app_name}-ecs-task-role"
   assume_role_policy = data.aws_iam_policy_document.ecs_task_assume.json
@@ -317,7 +317,7 @@ resource "aws_cloudwatch_log_group" "app" {
   retention_in_days = 7
 }
 
-# ECS service task definition
+# ECS task definition
 resource "aws_ecs_task_definition" "placeholder" {
   family                   = "${var.app_name}-task"
   requires_compatibilities = ["FARGATE"]
@@ -355,8 +355,8 @@ resource "aws_ecs_service" "service" {
   launch_type     = "FARGATE"
 
   network_configuration {
-    subnets         = [aws_subnet.private_a.id, aws_subnet.private_b.id]
-    security_groups = [aws_security_group.ecs_sg.id]
+    subnets          = aws_subnet.private[*].id
+    security_groups  = [aws_security_group.ecs_tasks.id]
     assign_public_ip = false
   }
 
@@ -371,24 +371,27 @@ resource "aws_ecs_service" "service" {
 
 # GitHub OIDC provider
 resource "aws_iam_openid_connect_provider" "github" {
-  url = "https://token.actions.githubusercontent.com"
-  client_id_list = ["sts.amazonaws.com"]
+  url             = "https://token.actions.githubusercontent.com"
+  client_id_list  = ["sts.amazonaws.com"]
   thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1"]
 }
 
 data "aws_iam_policy_document" "github_assume" {
   statement {
-    effect = "Allow"
+    effect  = "Allow"
     actions = ["sts:AssumeRoleWithWebIdentity"]
+
     principals {
       type        = "Federated"
       identifiers = [aws_iam_openid_connect_provider.github.arn]
     }
+
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:aud"
       values   = ["sts.amazonaws.com"]
     }
+
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
@@ -404,10 +407,8 @@ resource "aws_iam_role" "github_actions" {
 
 data "aws_iam_policy_document" "github_actions_policy" {
   statement {
-    effect = "Allow"
-    actions = [
-      "ecr:GetAuthorizationToken"
-    ]
+    effect    = "Allow"
+    actions   = ["ecr:GetAuthorizationToken"]
     resources = ["*"]
   }
 
@@ -438,14 +439,9 @@ data "aws_iam_policy_document" "github_actions_policy" {
   }
 
   statement {
-    effect = "Allow"
-    actions = [
-      "iam:PassRole"
-    ]
-    resources = [
-      aws_iam_role.ecs_task_execution.arn,
-      aws_iam_role.ecs_task_role.arn
-    ]
+    effect    = "Allow"
+    actions   = ["iam:PassRole"]
+    resources = [aws_iam_role.ecs_task_execution.arn, aws_iam_role.ecs_task_role.arn]
   }
 }
 
@@ -455,6 +451,6 @@ resource "aws_iam_policy" "github_actions_policy" {
 }
 
 resource "aws_iam_role_policy_attachment" "github_actions_attach" {
-  role       = aws_iam_role.github_actions.name
-  policy_arn  = aws_iam_policy.github_actions_policy.arn
+  role      = aws_iam_role.github_actions.name
+  policy_arn = aws_iam_policy.github_actions_policy.arn
 }

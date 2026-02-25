@@ -4,8 +4,8 @@ variable "app_name" {
 }
 
 variable "app_port" {
-  type    = string
-  default = "3000"
+  type    = number
+  default = 3000
 }
 variable "aws_region" {
   type    = string
