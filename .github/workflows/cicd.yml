@@ -23,7 +23,24 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-
+          
+      - name: Debug npm config
+        working-directory: app
+        run: |
+          node -v
+          npm -v
+          echo "registry=$(npm config get registry)"
+          echo "userconfig=$(npm config get userconfig)"
+          echo "globalconfig=$(npm config get globalconfig)"
+          echo "NPM related env vars"
+          env | sort | grep -i npm || true
+          echo "home npmrc"
+          cat ~/.npmrc || true
+          echo "repo npmrc"
+          cat .npmrc || true
+          echo "curl tarball"
+          curl -I https://registry.npmjs.org/xtend/-/xtend-4.0.2.tgz || true
+          
       - name: Install deps
         working-directory: app
         run: |
