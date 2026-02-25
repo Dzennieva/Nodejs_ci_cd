@@ -69,7 +69,7 @@ jobs:
           DB_SECRET_ARN: ${{ vars.DB_SECRET_ARN }}
           PROJECT: ${{ vars.PROJECT_NAME }}
         run: |
-          cp infra/taskdef.json taskdef.rendered.json
+          cp terraform/taskdef.json taskdef.rendered.json
           sed -i "s|__IMAGE__|$IMAGE|g" taskdef.rendered.json
           sed -i "s|__TASK_FAMILY__|$TASK_FAMILY|g" taskdef.rendered.json
           sed -i "s|__EXEC_ROLE_ARN__|$EXEC_ROLE_ARN|g" taskdef.rendered.json
