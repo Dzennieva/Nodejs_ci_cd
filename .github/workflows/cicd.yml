@@ -1,0 +1,88 @@
+name: ci-cd-ecs
+
+on:
+  push:
+    branches: ["main"]
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  test_build_deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install deps
+        working-directory: app
+        run: npm ci
+
+      - name: Run tests
+        working-directory: app
+        run: npm test
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag, and push image to ECR
+        id: build-image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG ./app
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+      - name: Render task definition
+        id: render-taskdef
+        env:
+          IMAGE: ${{ steps.build-image.outputs.image }}
+          TASK_FAMILY: ${{ vars.TASK_FAMILY }}
+          EXEC_ROLE_ARN: ${{ vars.ECS_EXEC_ROLE_ARN }}
+          TASK_ROLE_ARN: ${{ vars.ECS_TASK_ROLE_ARN }}
+          DB_HOST: ${{ vars.DB_HOST }}
+          DB_PORT: ${{ vars.DB_PORT }}
+          DB_NAME: ${{ vars.DB_NAME }}
+          DB_USER: ${{ vars.DB_USER }}
+          DB_SECRET_ARN: ${{ vars.DB_SECRET_ARN }}
+          PROJECT: ${{ vars.PROJECT_NAME }}
+        run: |
+          cp infra/taskdef.json taskdef.rendered.json
+          sed -i "s|__IMAGE__|$IMAGE|g" taskdef.rendered.json
+          sed -i "s|__TASK_FAMILY__|$TASK_FAMILY|g" taskdef.rendered.json
+          sed -i "s|__EXEC_ROLE_ARN__|$EXEC_ROLE_ARN|g" taskdef.rendered.json
+          sed -i "s|__TASK_ROLE_ARN__|$TASK_ROLE_ARN|g" taskdef.rendered.json
+          sed -i "s|__DB_HOST__|$DB_HOST|g" taskdef.rendered.json
+          sed -i "s|__DB_PORT__|$DB_PORT|g" taskdef.rendered.json
+          sed -i "s|__DB_NAME__|$DB_NAME|g" taskdef.rendered.json
+          sed -i "s|__DB_USER__|$DB_USER|g" taskdef.rendered.json
+          sed -i "s|__DB_SECRET_ARN__|$DB_SECRET_ARN|g" taskdef.rendered.json
+          sed -i "s|__PROJECT__|$PROJECT|g" taskdef.rendered.json
+
+      - name: Deploy to ECS
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: taskdef.rendered.json
+          service: ${{ vars.ECS_SERVICE }}
+          cluster: ${{ vars.ECS_CLUSTER }}
+          wait-for-service-stability: true
